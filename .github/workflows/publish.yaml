@@ -10,6 +10,7 @@ permissions:
 jobs:
     build-and-publish:
         runs-on: ubuntu-latest
+        environment: nuget # Must match the environment in the nuget.org Trusted Publishing policy
         permissions:
             contents: read
             id-token: write # Required for NuGet trusted publishing (OIDC)
