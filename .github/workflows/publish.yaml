@@ -56,20 +56,19 @@ jobs:
                       echo "release=true" >> "$GITHUB_OUTPUT"
                     fi
 
-    publish:
-        name: Publish v${{ needs.check-version.outputs.version }}
+    # Runs project and dependency code, so it gets read-only access and no OIDC token.
+    build:
+        name: Build, test and pack
         needs: check-version
         if: needs.check-version.outputs.release == 'true' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
-        environment: nuget # Must match the environment in the nuget.org Trusted Publishing policy
         permissions:
-            contents: write # Create the tag and GitHub release
-            id-token: write # Required for NuGet trusted publishing (OIDC)
-        env:
-            VERSION: ${{ needs.check-version.outputs.version }}
+            contents: read
 
         steps:
             -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
 
             -   name: Setup dotnet
                 uses: actions/setup-dotnet@v6
@@ -88,6 +87,35 @@ jobs:
             -   name: Pack
                 run: dotnet pack "$PROJECT_PATH" --configuration Release --no-build --output ./artifacts
 
+            -   name: Upload package
+                uses: actions/upload-artifact@v7
+                with:
+                    name: nupkg
+                    path: ./artifacts/*.nupkg
+                    if-no-files-found: error
+                    retention-days: 7
+
+    # Only pushes the built package: no checkout, no project code.
+    publish-nuget:
+        name: Publish v${{ needs.check-version.outputs.version }} to nuget.org
+        needs: [check-version, build]
+        runs-on: ubuntu-latest
+        environment: nuget # Must match the environment in the nuget.org Trusted Publishing policy
+        permissions:
+            id-token: write # Required for NuGet trusted publishing (OIDC)
+
+        steps:
+            -   name: Download package
+                uses: actions/download-artifact@v8
+                with:
+                    name: nupkg
+                    path: ./artifacts
+
+            -   name: Setup dotnet
+                uses: actions/setup-dotnet@v6
+                with:
+                    dotnet-version: '11.0.x'
+
             # Exchanges the GitHub OIDC token for a short-lived NuGet API key.
             -   name: NuGet login (OIDC)
                 id: login
@@ -103,7 +131,23 @@ jobs:
                 env:
                     NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
 
-            # Runs after the NuGet push, so a failed push leaves no tag and the run can be retried.
+    # Runs after the NuGet push, so a failed push leaves no tag and the run can be retried.
+    release:
+        name: Create tag and GitHub release
+        needs: [check-version, publish-nuget]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write # Create the tag and GitHub release
+        env:
+            VERSION: ${{ needs.check-version.outputs.version }}
+
+        steps:
+            -   name: Download package
+                uses: actions/download-artifact@v8
+                with:
+                    name: nupkg
+                    path: ./artifacts
+
             -   name: Create tag and GitHub release
                 run: |
                     gh release create "v$VERSION" ./artifacts/*.nupkg \
