@@ -3,34 +3,50 @@ on:
     push:
         tags:
             - 'Release/v*'
+
+permissions:
+    contents: read
+
 jobs:
     build-and-publish:
         runs-on: ubuntu-latest
-        
+        environment: nuget # Must match the environment in the nuget.org Trusted Publishing policy
+        permissions:
+            contents: read
+            id-token: write # Required for NuGet trusted publishing (OIDC)
+
         steps:
-            - uses: actions/checkout@v4
-            - name: Setup dotnet
-              uses: actions/setup-dotnet@v4
-              with:
-                  dotnet-version: '9.0.x'
-            
+            -   uses: actions/checkout@v7
+
+            -   name: Setup dotnet
+                uses: actions/setup-dotnet@v6
+                with:
+                    dotnet-version: '11.0.x'
+
             -   name: Restore dependencies
                 run: dotnet restore
-            
+
             -   name: Build all projects
                 run: dotnet build --configuration Release --no-restore
-            
+
             -   name: Pack all projects
                 run: |
                     mkdir -p ./artifacts
                     dotnet pack src/SimpleMediatR/SimpleMediatR.csproj --configuration Release --no-build --output ./artifacts
-                
                 working-directory: ${{ github.workspace }}
-            
+
+            # Exchanges the GitHub OIDC token for a short-lived NuGet API key.
+            # Requires a Trusted Publishing policy on nuget.org for this repo and workflow file.
+            -   name: NuGet login (OIDC)
+                id: login
+                uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+                with:
+                    user: ${{ secrets.NUGET_USER }} # nuget.org profile name, not email
+
             -   name: Push NuGet packages
                 run: |
                     for nupkg in ./artifacts/*.nupkg; do
-                      dotnet nuget push "$nupkg" -k $NUGET_AUTH_TOKEN -s https://api.nuget.org/v3/index.json || true
+                      dotnet nuget push "$nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
                     done
                 env:
-                    NUGET_AUTH_TOKEN: ${{ secrets.NUGET_KEY }}
+                    NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

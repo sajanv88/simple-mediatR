@@ -17,6 +17,7 @@ on:
                 type: string
 
 permissions:
+    contents: read
     pull-requests: write
 
 jobs:
@@ -26,12 +27,12 @@ jobs:
         
         steps:
             - name: Checkout Repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
             
             - name: Setup .NET
-              uses: actions/setup-dotnet@v4
+              uses: actions/setup-dotnet@v6
               with:
-                  dotnet-version: '9.0.x' # Adjust if needed
+                  dotnet-version: '11.0.x'
             
             - name: Restore Dependencies
               run: dotnet restore
@@ -50,13 +51,11 @@ jobs:
                   set -e
                   
             -   name: Create/Update PR Comment
-                uses: thollander/actions-comment-pull-request@v2
+                uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
                 with:
                     message: |
                         🚀 **Test Results for ${{ inputs.test_project_name }}**
                         ```
                         ${{ env.RESULT }}
                         ```
-                    comment_tag: ${{ inputs.comment_tag }}
-                env:
-                    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                    comment-tag: ${{ inputs.comment_tag }}

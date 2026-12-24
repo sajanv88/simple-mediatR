@@ -1,0 +1,25 @@
+version: 2
+updates:
+    -   package-ecosystem: github-actions
+        directory: /
+        schedule:
+            interval: weekly
+        groups:
+            github-actions:
+                patterns:
+                    - '*'
+
+    -   package-ecosystem: nuget
+        directory: /
+        schedule:
+            interval: weekly
+        groups:
+            microsoft-extensions:
+                patterns:
+                    - 'Microsoft.Extensions.*'
+            test-dependencies:
+                patterns:
+                    - 'coverlet.*'
+                    - 'Microsoft.NET.Test.Sdk'
+                    - 'Moq'
+                    - 'xunit*'
