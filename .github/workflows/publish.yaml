@@ -1,19 +1,72 @@
 name: Publish NuGet Packages
+
+# Releases happen when a change to <Version> in the project file reaches main.
+# If tag v<Version> doesn't exist yet, this publishes the package to nuget.org,
+# then creates the tag and a GitHub release for that commit.
 on:
     push:
-        tags:
-            - 'Release/v*'
+        branches:
+            - main
+    workflow_dispatch:
 
 permissions:
     contents: read
 
+concurrency:
+    group: publish
+    cancel-in-progress: false
+
+env:
+    PROJECT_PATH: src/SimpleMediatR/SimpleMediatR.csproj
+    PACKAGE_ID: SimpleMediatR
+
 jobs:
-    build-and-publish:
+    check-version:
+        name: Check version
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            release: ${{ steps.version.outputs.release }}
+
+        steps:
+            -   uses: actions/checkout@v7
+
+            -   name: Read version and check for an existing release
+                id: version
+                run: |
+                    VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$PROJECT_PATH" | head -n 1 | tr -d '[:space:]')
+                    if [ -z "$VERSION" ]; then
+                      echo "::error file=$PROJECT_PATH::No <Version> found"
+                      exit 1
+                    fi
+                    echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+                    PACKAGE_ID_LOWER=$(echo "$PACKAGE_ID" | tr '[:upper:]' '[:lower:]')
+                    VERSION_LOWER=$(echo "$VERSION" | tr '[:upper:]' '[:lower:]')
+
+                    if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+                      echo "::notice::Tag v$VERSION already exists. Bump <Version> in $PROJECT_PATH to release."
+                      echo "release=false" >> "$GITHUB_OUTPUT"
+                    elif curl -sf "https://api.nuget.org/v3-flatcontainer/$PACKAGE_ID_LOWER/index.json" \
+                         | jq -e --arg v "$VERSION_LOWER" '.versions | index($v)' > /dev/null; then
+                      echo "::notice::$PACKAGE_ID $VERSION is already on nuget.org. Bump <Version> in $PROJECT_PATH to release."
+                      echo "release=false" >> "$GITHUB_OUTPUT"
+                    else
+                      echo "::notice::Releasing $PACKAGE_ID $VERSION"
+                      echo "release=true" >> "$GITHUB_OUTPUT"
+                    fi
+
+    publish:
+        name: Publish v${{ needs.check-version.outputs.version }}
+        needs: check-version
+        if: needs.check-version.outputs.release == 'true' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         environment: nuget # Must match the environment in the nuget.org Trusted Publishing policy
         permissions:
-            contents: read
+            contents: write # Create the tag and GitHub release
             id-token: write # Required for NuGet trusted publishing (OIDC)
+        env:
+            VERSION: ${{ needs.check-version.outputs.version }}
 
         steps:
             -   uses: actions/checkout@v7
@@ -29,14 +82,13 @@ jobs:
             -   name: Build all projects
                 run: dotnet build --configuration Release --no-restore
 
-            -   name: Pack all projects
-                run: |
-                    mkdir -p ./artifacts
-                    dotnet pack src/SimpleMediatR/SimpleMediatR.csproj --configuration Release --no-build --output ./artifacts
-                working-directory: ${{ github.workspace }}
+            -   name: Run tests
+                run: dotnet test --configuration Release --no-build
+
+            -   name: Pack
+                run: dotnet pack "$PROJECT_PATH" --configuration Release --no-build --output ./artifacts
 
             # Exchanges the GitHub OIDC token for a short-lived NuGet API key.
-            # Requires a Trusted Publishing policy on nuget.org for this repo and workflow file.
             -   name: NuGet login (OIDC)
                 id: login
                 uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
@@ -50,3 +102,14 @@ jobs:
                     done
                 env:
                     NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+
+            # Runs after the NuGet push, so a failed push leaves no tag and the run can be retried.
+            -   name: Create tag and GitHub release
+                run: |
+                    gh release create "v$VERSION" ./artifacts/*.nupkg \
+                      --repo "$GITHUB_REPOSITORY" \
+                      --target "$GITHUB_SHA" \
+                      --title "v$VERSION" \
+                      --generate-notes
+                env:
+                    GH_TOKEN: ${{ github.token }}
